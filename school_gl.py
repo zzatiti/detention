@@ -28,7 +28,7 @@ def _cat(n):
 
 def _is_door(s, a):
     sm = sorted([s[0], s[2]])
-    return 200 <= s[1] <= 260 and 85 <= sm[1] <= 135 and sm[0] <= 14 and a[1] < 25
+    return 195 <= s[1] <= 270 and 85 <= sm[1] <= 200 and sm[0] <= 16 and a[1] < 30
 
 
 def convert(glb=GLB, res=10.0, log=print):
@@ -92,7 +92,8 @@ def convert(glb=GLB, res=10.0, log=print):
     for v in G.values():
         groups.append({"lo": A[v].min(0), "hi": B[v].max(0),
                        "kinds": dict(collections.Counter(items[i][1] for i in v)),
-                       "nodes": [(items[i][1], A[i].copy(), B[i].copy()) for i in v]})
+                       "nodes": [(items[i][1], A[i].copy(), B[i].copy()) for i in v],
+                       "ids": [items[i][0] for i in v]})
     # ---- bring everything down to the logic grid
     wall = np.zeros((H, W), bool)
     k = int(CELL / res)
@@ -103,7 +104,61 @@ def convert(glb=GLB, res=10.0, log=print):
                 wall[r, c] = True
     wall[0, :] = wall[-1, :] = True
     wall[:, 0] = wall[:, -1] = True
-    return {"ver": 2, "wall": wall, "doors": doors, "groups": groups, "furn": [(x[1], x[2], x[3]) for x in nodes]}
+    offsets = _spread_rows(groups, doors)
+    furn = []
+    for ni, k, a, b in nodes:
+        if ni in offsets:
+            d = np.array([offsets[ni][0], 0.0, offsets[ni][1]])
+            a, b = a + d, b + d
+        furn.append((k, a, b))
+    return {"ver": 5, "wall": wall, "doors": doors, "groups": groups, "furn": furn, "offsets": offsets}
+
+
+ROW_SPREAD = 1.6      # classroom desk rows are pushed this much further apart so you can walk between them
+
+
+def _spread_rows(groups, doors=()):
+    """Move every classroom desk (and its chairs) away from its neighbours along z. Returns {node id: (dx, dz)} in cm."""
+    offsets = {}
+    desks = [g for g in groups if ("table" in g["kinds"] or "desk" in g["kinds"]) and g["lo"][0] > -1990 and g["hi"][2] < RZ[3]]
+    if not desks:
+        return offsets
+    dids = {id(g) for g in desks}
+    others = [g for g in groups if id(g) not in dids and ("chair" in g["kinds"] or "tchair" in g["kinds"]) and g["lo"][0] > -1990 and g["hi"][2] < RZ[3]]
+    for zi in range(3):
+        band = [g for g in desks if RZ[zi] <= (g["lo"][2] + g["hi"][2]) / 2 < RZ[zi + 1]]
+        if len(band) < 2:
+            continue
+        cz = float(np.mean([(g["lo"][2] + g["hi"][2]) / 2 for g in band]))
+        shifts = {}
+        for g in band:
+            gz = (g["lo"][2] + g["hi"][2]) / 2
+            shifts[id(g)] = (gz - cz) * (ROW_SPREAD - 1.0)
+        def move(g, dz):
+            for ni in g["ids"]:
+                offsets[ni] = (0.0, dz)
+            g["lo"] = g["lo"] + np.array([0, 0, dz]); g["hi"] = g["hi"] + np.array([0, 0, dz])
+            g["nodes"] = [(k, a + np.array([0, 0, dz]), b + np.array([0, 0, dz])) for k, a, b in g["nodes"]]
+        def blocks_door(g, dz):          # would this group end up in front of a door?
+            lo, hi = g["lo"] + np.array([0, 0, dz]), g["hi"] + np.array([0, 0, dz])
+            for d_ in doors:
+                dlo, dhi = d_["lo"], d_["hi"]
+                if (lo[0] < dhi[0] + 170 and hi[0] > dlo[0] - 170 and lo[2] < dhi[2] + 170 and hi[2] > dlo[2] - 170):
+                    return True
+            return False
+        for g in band:                   # a desk that would block a doorway stays where it was
+            if blocks_door(g, shifts[id(g)]):
+                shifts[id(g)] = 0.0
+        for g in band:
+            move(g, shifts[id(g)])
+        for c in others:          # chairs follow the desk they belong to
+            cc = (c["lo"] + c["hi"]) / 2
+            if not (RZ[zi] <= cc[2] < RZ[zi + 1]):
+                continue
+            near = min(band, key=lambda g: np.hypot((g["lo"][0] + g["hi"][0]) / 2 - cc[0], ((g["lo"][2] + g["hi"][2]) / 2 - shifts[id(g)]) - cc[2]))
+            dz_ = shifts[id(near)]
+            move(c, 0.0 if blocks_door(c, dz_) else dz_)
+    return offsets
 
 
 def _cells_in(lo, hi, shrink=0.0):
@@ -246,7 +301,7 @@ def build():
     raw = None
     if os.path.exists(CACHE):
         raw = pickle.load(open(CACHE, "rb"))
-        if raw.get("ver") != 2:
+        if raw.get("ver") != 5:
             raw = None
     if raw is None:
         raw = convert()
@@ -274,6 +329,18 @@ def build():
                       "cells": door_cells, "band": band,
                       "hinge": (cx, lo[2]) if along_z else (lo[0], cz),
                       "centre": to_cell(cx, cz), "angle": 0.0, "target": 0.0, "dir": 1.0})
+    for dd in doors:                                   # double doors hinge on their OUTER edges
+        dd["hinge_hi"] = False
+        for p in doors:
+            if p is dd or p["along_z"] != dd["along_z"]:
+                continue
+            if abs(p["centre"][0] - dd["centre"][0]) + abs(p["centre"][1] - dd["centre"][1]) < 3.6:
+                k = 1 if dd["along_z"] else 0
+                if p["centre"][k] < dd["centre"][k]:
+                    dd["hinge_hi"] = True
+        if dd["hinge_hi"]:
+            h = dd["hi"]
+            dd["hinge"] = (dd["hinge"][0], h[2]) if dd["along_z"] else (h[0], dd["hinge"][1])
     tall = wall.copy()
     # ---- furniture
     objects = []
@@ -358,7 +425,7 @@ def build():
     searchable = {sp["obj"] for sp in spots if sp["kind"] == "cupboard"}
     for o in out:
         o["can_search"] = o["id"] in searchable            # only the few real key cupboards are worth searching
-    return {"key_spots": spots, "grid": tall.astype(np.int8), "solid": solid, "tall": tall, "objects": out, "lights": [],
+    return {"offsets": raw.get("offsets", {}), "key_spots": spots, "grid": tall.astype(np.int8), "solid": solid, "tall": tall, "objects": out, "lights": [],
             "player": (sc_ + 0.5, sr + 0.5), "ghost": (gcell[1] + 0.5, gcell[0] + 0.5),
             "door": (exit_cell[1] + 0.5, exit_cell[0] + 0.5), "doors": doors}
 

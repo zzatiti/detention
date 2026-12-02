@@ -745,6 +745,8 @@ class View:
             pygame.draw.line(screen, col, (x + 20, 30), (x + 20, 37), 3)
         self.text(screen, "ROUND %d" % game.round, (26, 52), (150, 150, 150), self.tiny)
         self.text(screen, "FLASHLIGHT %s" % ("ON" if game.flashlight else "OFF"), (26, 70), (190, 190, 150) if game.flashlight else (110, 110, 110), self.tiny)
+        for i, line in enumerate(getattr(game, "key_hint", lambda: [])()):
+            self.text(screen, line, (26, 92 + i * 16), (170, 150, 90), self.tiny)
         # stamina
         w = 170
         pygame.draw.rect(screen, (14, 14, 14), (26, H - 38, w + 4, 12))

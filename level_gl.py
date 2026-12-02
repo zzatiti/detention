@@ -77,7 +77,8 @@ void main(){
 
 
 class Level:
-    def __init__(self, ctx, path, door_nodes=()):
+    def __init__(self, ctx, path, door_nodes=(), offsets=None):
+        offsets = offsets or {}
         self.ctx = ctx
         self.prog = ctx.program(vertex_shader=VS, fragment_shader=FS)
         self.gprog = ctx.program(vertex_shader=GVS, fragment_shader=GFS)
@@ -89,6 +90,8 @@ class Level:
         for ni, name, mi, M in sc.instances():
             for pos, nrm, uv, idx, mat in sc.mesh_prims(mi):
                 P = (np.c_[pos, np.ones(len(pos))] @ M.T)[:, :3]
+                if ni in offsets:
+                    P = P + np.array([offsets[ni][0], 0.0, offsets[ni][1]])
                 if nrm is None:
                     nrm = np.zeros_like(pos); nrm[:, 1] = 1
                 N = nrm @ np.linalg.inv(M[:3, :3]).T
@@ -134,6 +137,7 @@ class Level:
                 by.setdefault(mat, []).append(it)
             self.doors[ni] = [make(l, mat) for mat, l in by.items()]
         self.extra = []
+        self.slides = []      # panels that slide sideways: each carries 'off' = (dx, dz) in cm
         self.tris = sum(b["tris"] for b in self.batches)
 
     def add_box(self, lo, hi, color, emis):
@@ -147,6 +151,13 @@ class Level:
         vao = self.ctx.vertex_array(self.prog, [(vb, "3f 3f 2f", "in_pos", "in_nrm", "in_uv")], self.ctx.buffer(idx.tobytes()))
         b = dict(vao=vao, tex=None, color=color, emis=emis, lo=lo, hi=hi)
         self.extra.append(b)
+        return b
+
+    def add_slide(self, lo, hi, color, emis):
+        b = self.add_box(lo, hi, color, emis)
+        self.extra.remove(b)
+        b["off"] = (0.0, 0.0)
+        self.slides.append(b)
         return b
 
     # ------------------------------------------------------------------ drawing
@@ -173,6 +184,12 @@ class Level:
         pr["model"].write(ident)
         self._draw(self.batches)
         self._draw(self.extra)
+        for b in self.slides:
+            m = np.eye(4, dtype=np.float32)
+            m[0, 3], m[2, 3] = b["off"]
+            pr["model"].write(np.ascontiguousarray(m.T, np.float32).tobytes())
+            self._draw([b])
+        pr["model"].write(ident)
         for ni, bs in self.doors.items():
             pr["model"].write(np.ascontiguousarray(door_models.get(ni, np.eye(4)).T, np.float32).tobytes())
             self._draw(bs)

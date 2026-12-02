@@ -78,13 +78,14 @@ class Renderer:
         t0 = time.time()
         d = S.build()
         self.doors_meta = d["doors"]
-        self.level = LG.Level(ctx, GLB, door_nodes=[x["node"] for x in d["doors"]])
+        self.level = LG.Level(ctx, GLB, door_nodes=[x["node"] for x in d["doors"]], offsets=d["offsets"])
         self.ghost = LG.GhostModel(ctx, self.level, GHOST_GLB) if os.path.exists(GHOST_GLB) else None
         self.keymodels = {}
         for sp in d["key_spots"]:
             if sp["kind"] != "cupboard":
                 self.keymodels[sp["id"]] = self._build_key(sp)
         self.key_lights = []
+        self._build_cupboard_doors(d["objects"])
         self.exit_sign = self.level.add_box((-2290, 245, -2262), (-2210, 275, -2256), (0.8, 0.1, 0.1, 1), (0.6, 0.0, 0.0))
         self.hud_tex = ctx.texture((self.W, self.H), 4)
         self.hud_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
@@ -98,6 +99,44 @@ class Renderer:
         self.bob = 0.0
         self.crouch = 0.0
         self.print_t = time.time() - t0
+
+    def _build_cupboard_doors(self, objects):
+        """Two sliding doors on every cupboard front, over a dark interior. They glide apart when you hide or search."""
+        self.cdoors = []
+        for o in objects:
+            if o["kind"] != "cupboard" or not o["fronts"]:
+                continue
+            lo, hi = o["lo"], o["hi"]
+            cx, cz = (lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2
+            fx, fz = S.to_world(o["fronts"][0][1] + 0.5, o["fronts"][0][0] + 0.5)
+            on_x = abs(fx - cx) > abs(fz - cz)                      # front faces +-x (else +-z)
+            sgn = 1.0 if ((fx - cx) if on_x else (fz - cz)) > 0 else -1.0
+            y0, y1 = lo[1] + 8.0, min(hi[1], 175.0) - 4.0
+            face = (hi[0] if sgn > 0 else lo[0]) if on_x else (hi[2] if sgn > 0 else lo[2])
+            a0, a1 = (lo[2], hi[2]) if on_x else (lo[0], hi[0])
+            a0, a1 = a0 + 4.0, a1 - 4.0
+            mid = (a0 + a1) / 2
+
+            def box(u0, u1, d0, d1):                                 # u along the face, d out of it
+                d_lo, d_hi = sorted((face + sgn * d0, face + sgn * d1))
+                if on_x:
+                    return (d_lo, y0, u0), (d_hi, y1, u1)
+                return (u0, y0, d_lo), (u1, y1, d_hi)
+            self.level.add_box(*box(a0, a1, 0.4, 1.0), (0.01, 0.01, 0.012, 1), (0, 0, 0))
+            wood = (0.22, 0.15, 0.09, 1)
+            pa = self.level.add_slide(*box(a0, mid + 1, 1.2, 2.6), wood, (0, 0, 0))     # outer layer: slides over its neighbour
+            pb = self.level.add_slide(*box(mid - 1, a1, 2.8, 4.2), wood, (0, 0, 0))
+            self.cdoors.append({"obj": o, "a": pa, "b": pb, "open": 0.0, "on_x": on_x, "w": (a1 - a0) / 2})
+
+    def _slide_cupboards(self, game, dt):
+        for c in self.cdoors:
+            o = c["obj"]
+            want = 1.0 if ((game.hidden and game.hide_obj is o) or (game.searching and game.searching["obj"] is o)) else 0.0
+            c["open"] += max(-1.0, min(1.0, want - c["open"])) * min(1.0, dt / 0.28)     # quick: opens in ~0.3 s
+            e = c["open"]; e = e * e * (3 - 2 * e)                                         # ease in / out
+            d = e * c["w"] * 0.92
+            for b, k in ((c["a"], 1.0), (c["b"], -1.0)):
+                b["off"] = (0.0, k * d) if c["on_x"] else (k * d, 0.0)
 
     def _build_key(self, sp):
         """A small brass key lying flat: bow (ring), shaft and teeth. Rotated by spot so they do not all point the same way."""
@@ -136,7 +175,7 @@ class Renderer:
             else:
                 glow = 0.24 + 0.14 * pulse + 0.2 * near
                 pos = (x, y + 32.0, z)
-            self.key_lights.append({"pos": pos, "box": (x - 170, x + 170, z - 170, z + 170), "col": (1.0, 0.84, 0.5), "now": glow})
+            self.key_lights.append({"pos": pos, "box": (x - 260, x + 260, z - 260, z + 260), "col": (1.0, 0.84, 0.5), "now": glow * 1.35})
 
     # --------------------------------------------------------------- lights
     @staticmethod
@@ -169,8 +208,11 @@ class Renderer:
         self.crouch += (want - self.crouch) * min(1.0, dt * 8)
         eye_y = EYE + (EYE_SNEAK - EYE) * self.crouch
         if game.moving:
-            self.bob += dt * {"sprint": 11.0, "walk": 7.5, "sneak": 5.0}.get(game.mode, 7)
-        bob = math.sin(self.bob) * (1.6 if game.mode != "sprint" else 3.0) * (0 if not game.moving else 1)
+            self.bob += dt * {"sprint": 12.5, "walk": 8.5, "sneak": 5.5}.get(game.mode, 7)
+        amp_t = {"sprint": 3.2, "walk": 1.7, "sneak": 0.9}.get(game.mode, 0.0) if game.moving else 0.0
+        self.bob_amp = getattr(self, "bob_amp", 0.0)
+        self.bob_amp += (amp_t - self.bob_amp) * min(1.0, dt * 9)          # eases in and settles back smoothly when you stop
+        bob = math.sin(self.bob) * self.bob_amp + 0.35 * self.bob_amp * math.sin(self.bob * 0.5)
         hb = game.hide_blend
         if game.hidden and game.hide_obj is not None:
             ox, oz = S.to_world(*game.hide_obj["centre"])
@@ -208,6 +250,7 @@ class Renderer:
             T0 = np.eye(4); T0[0, 3], T0[2, 3] = -hx, -hz
             dm[dd["node"]] = T1 @ R @ T0
         self._update_lights(t)
+        self._slide_cupboards(game, dt)
         self._sync_keys(game, t, eye)
         all_lights = self.lights + self.key_lights
         unlocked = game.keys_got >= game.keys_total

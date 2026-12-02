@@ -26,9 +26,9 @@ from world import astar, visible_mask
 
 # ---- tuning knobs ---------------------------------------------------------
 K = school.CPM                              # logic cells per metre (the level is in 50 cm cells)
-WALK, SPRINT, SNEAK = 1.5 * K, 3.1 * K, 0.8 * K        # player speed, cells / second
+WALK, SPRINT, SNEAK = 2.1 * K, 4.0 * K, 1.1 * K        # player speed, cells / second
 SPRINT_SECONDS = 5.0
-GHOST_HUNT, GHOST_CHASE = 1.5 * K, 2.2 * K         # ghost speed: searching / has you in sight
+GHOST_HUNT, GHOST_CHASE = 2.0 * K, 3.0 * K         # ghost speed: searching / has you in sight
 VISION_LIGHT_ON, VISION_LIGHT_OFF = int(11 * K), int(6 * K)   # how far the ghost sees you (cells)
 NOISE = {"sprint": (0.7, 14 * K), "walk": (0.2, 7 * K), "sneak": (0.0, 0), "idle": (0.0, 0)}
 NOISE_SIGMA = 1.6 * K
@@ -38,7 +38,7 @@ CATCH_DIST = 0.75 * K
 HIDE_BLOCK = 1.2                           # can't hide this soon after the ghost saw you
 GRACE = 10.0
 TICK = 0.1
-PLAYER_R = 0.42
+PLAYER_R = 0.30          # body radius in cells (15 cm) - a round body slides round corners and fits 1-cell gaps
 KEYS_TOTAL = 3
 SEARCH_TIME = 0.8                          # seconds to search a container
 REACH, FACING = 1.7 * K, 0.6                   # interaction distance / cos(angle) of the view cone
@@ -133,18 +133,52 @@ class Game:
     def say(self, text, seconds=3.0):
         self.message, self.message_until = text, self.t + seconds
 
-    def _blocked(self, x, y):
+    def _cell_solid(self, r, c):
+        if r < 0 or c < 0 or r >= self.H or c >= self.W:
+            return True
+        if self.solid[r, c]:
+            return True
+        dd = self.door_at.get((r, c))
+        return dd is not None and dd["angle"] < 0.35
+
+    def _push_out(self, x, y):
+        """Round body vs. square cells: push the body out of any cell it overlaps (smooth sliding, no corner snagging)."""
         R = PLAYER_R
-        for sx in (-1, 1):
-            for sy in (-1, 1):
-                c = min(max(int(x + sx * R), 0), self.W - 1)
-                r = min(max(int(y + sy * R), 0), self.H - 1)
-                if self.solid[r, c]:
-                    return True
-                dd = self.door_at.get((r, c))
-                if dd is not None and dd["angle"] < 0.35:
-                    return True
-        return False
+        for _ in range(3):
+            moved = False
+            for r in range(int(y - R) - 1, int(y + R) + 2):
+                for c in range(int(x - R) - 1, int(x + R) + 2):
+                    if not self._cell_solid(r, c):
+                        continue
+                    nx, ny = min(max(x, c), c + 1), min(max(y, r), r + 1)
+                    dx, dy = x - nx, y - ny
+                    d2 = dx * dx + dy * dy
+                    if d2 >= R * R:
+                        continue
+                    if d2 < 1e-9:                       # centre inside the cell: leave through the nearest face
+                        opts = [(x - c, -1, 0), (c + 1 - x, 1, 0), (y - r, 0, -1), (r + 1 - y, 0, 1)]
+                        m, sx, sy = min(opts)
+                        x += sx * (m + R); y += sy * (m + R)
+                    else:
+                        d = math.sqrt(d2)
+                        x += dx / d * (R - d); y += dy / d * (R - d)
+                    moved = True
+            if not moved:
+                break
+        return x, y
+
+    def _blocked(self, x, y):
+        px, py = self._push_out(x, y)
+        return abs(px - x) > 0.02 or abs(py - y) > 0.02
+
+    def _walk(self, dx, dy):
+        """Move in small sub-steps (no tunnelling at sprint speed), sliding along whatever is in the way."""
+        n = max(1, int(math.ceil(math.hypot(dx, dy) / 0.12)))
+        for _ in range(n):
+            nx, ny = self._push_out(self.px + dx / n, self.py + dy / n)
+            if math.hypot(nx - (self.px + dx / n), ny - (self.py + dy / n)) > 0.2:   # pushed far: do not accept
+                break
+            self.px, self.py = nx, ny
 
     # ------------------------------------------------------- visible keys
     def facing_key(self):
@@ -200,6 +234,18 @@ class Game:
         fd = self.facing_door()
         return fd is not None and (o is None or self._door_score <= self._obj_score), fd
 
+    def key_hint(self):
+        """Where the keys still lying around are: a few short lines for the HUD."""
+        names = {"R": "Classroom", "L": "Left room", "C": "Corridor"}
+        how = {"floor": "under a desk", "top": "on a desk", "cupboard": "in a cupboard"}
+        out = []
+        for sp in self.key_spots:
+            if sp["active"] and not sp["taken"]:
+                z = sp["zone"]
+                n = (" %d" % (int(z[1]) + 1)) if len(z) > 1 else ""
+                out.append("key: %s%s, %s" % (names.get(z[0], "?"), n, how.get(sp["kind"], "")))
+        return out
+
     def _toggle_door(self, dd, by_player=True):
         opening = dd["target"] < 0.1
         if not opening and by_player and (int(self.py), int(self.px)) in set(dd["band"]):
@@ -208,16 +254,16 @@ class Game:
         if opening:
             if dd["along_z"]:
                 side = 1.0 if (self.px if by_player else self.gx) * 1.0 > dd["centre"][0] else -1.0
-                dd["dir"] = -side
+                dd["dir"] = -side * (-1.0 if dd.get("hinge_hi") else 1.0)
             else:
                 side = 1.0 if (self.py if by_player else self.gy) > dd["centre"][1] else -1.0
-                dd["dir"] = side
+                dd["dir"] = side * (-1.0 if dd.get("hinge_hi") else 1.0)
         dd["target"] = 1.75 if opening else 0.0
         for p in self.doors:                         # double doors swing together
             if p is not dd and p["along_z"] == dd["along_z"] and math.hypot(p["centre"][0] - dd["centre"][0], p["centre"][1] - dd["centre"][1]) < 3.2:
                 if opening:
                     ref = (self.px, self.py) if by_player else (self.gx, self.gy)
-                    p["dir"] = (-(1.0 if ref[0] > p["centre"][0] else -1.0)) if p["along_z"] else (1.0 if ref[1] > p["centre"][1] else -1.0)
+                    p["dir"] = ((-(1.0 if ref[0] > p["centre"][0] else -1.0)) if p["along_z"] else (1.0 if ref[1] > p["centre"][1] else -1.0)) * (-1.0 if p.get("hinge_hi") else 1.0)
                 p["target"] = dd["target"]
         self.events.append("door_open" if opening else "door_close")
         if by_player and self.ghost_dist() < 12 * K:
@@ -480,10 +526,7 @@ class Game:
                 norm = math.hypot(vx, vy)
                 dx, dy = vx / norm * speed * dt, vy / norm * speed * dt
                 ox, oy = self.px, self.py
-                if not self._blocked(self.px + dx, self.py):
-                    self.px += dx
-                if not self._blocked(self.px, self.py + dy):
-                    self.py += dy
+                self._walk(dx, dy)
                 moved = math.hypot(self.px - ox, self.py - oy)
                 self.moving = moved > 1e-4
                 self._pstep += moved
