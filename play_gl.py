@@ -1,4 +1,4 @@
-"""THE SCHOOL - 3D edition.  Plays inside your own horror_school.glb with real doors and hiding places.
+"""DETENTION - 3D edition.  Plays inside your own horror_school.glb with real doors and hiding places.
 
     py -3.13 -m pip install moderngl pygame numpy
     py -3.13 play_gl.py            (add --window 1600x900, --brain hmm|patrol|omniscient|hmm_nomem)
@@ -22,6 +22,7 @@ import moderngl
 import level_gl as LG
 import play3d
 import school_gl as S
+import story
 from audio import Audio
 from gamegl import Game, SEARCH_TIME, warmup
 
@@ -98,6 +99,7 @@ class Renderer:
         self.gface = 0.0
         self.bob = 0.0
         self.crouch = 0.0
+        self.sfonts = story.Fonts(self.W, self.H)
         self.print_t = time.time() - t0
 
     def _build_cupboard_doors(self, objects):
@@ -335,17 +337,35 @@ class Renderer:
             pygame.draw.rect(surf, (6, 4, 3, int(150 * b)), (0, int(H * 0.30), W, int(H * 0.06)))
 
 
-def title_screen(surf, hud, W, H):
-    surf.fill((4, 4, 6, 255))
-    hud.text(surf, "THE SCHOOL", (W // 2, H // 2 - 170), (190, 175, 150), hud.big, True)
-    hud.text(surf, "Something is still teaching here.", (W // 2, H // 2 - 70), (130, 120, 110), hud.mid, True)
-    lines = ["Find the 3 keys hidden in the school, then reach the exit at the north end of the main corridor.",
-             "The ghost hunts by sound and by what it remembers of you. Hide in cupboards or under desks.",
-             "It learns where you like to hide.  Doors creak - and it can hear them.", "",
-             "WASD move | mouse look | F flashlight | E open door / hide | Q search | Shift sprint | Ctrl sneak",
-             "", "press any key"]
-    for i, ln in enumerate(lines):
-        hud.text(surf, ln, (W // 2, H // 2 + 10 + 28 * i), (170, 165, 155), hud.small, True)
+def show_frame(r, surf, ctx, W, H, t):
+    r.hud_tex.write(_tobytes(surf, "RGBA", False))
+    ctx.clear(0, 0, 0, 1)
+    r.level.composite_hud(r.hud_tex, 0.0, (float(W), float(H)), t)
+    pygame.display.flip()
+
+
+def run_menu(r, ctx, W, H):
+    """DETENTION title screen. Returns 'start' or None (quit)."""
+    surf = pygame.Surface((W, H), pygame.SRCALPHA)
+    clock = pygame.time.Clock()
+    t, page = 0.0, "menu"
+    while True:
+        dt = clock.tick(40) / 1000.0
+        t += dt
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT:
+                return None
+            if ev.type == pygame.KEYDOWN:
+                if page == "story":
+                    page, t = "menu", 4.0
+                elif ev.key == pygame.K_ESCAPE:
+                    return None
+                elif ev.key == pygame.K_s:
+                    page, t = "story", 0.0
+                elif ev.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
+                    return "start"
+        story.draw_menu(surf, r.sfonts, t, W, H, page, skip_item=False)
+        show_frame(r, surf, ctx, W, H, t)
 
 
 def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, fullscreen=False):
@@ -365,7 +385,7 @@ def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, full
             continue
     if screen is None:
         raise SystemExit("Could not open an OpenGL window. Update your graphics driver.")
-    pygame.display.set_caption("THE SCHOOL")
+    pygame.display.set_caption("DETENTION")
     ctx = moderngl.create_context()
     W, H = screen.get_size()
     print("OpenGL:", ctx.info.get("GL_RENDERER"))
@@ -373,21 +393,9 @@ def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, full
     warmup()
     audio = Audio()
     game = Game(brain)
-    title = pygame.Surface((W, H), pygame.SRCALPHA)
-    title_screen(title, r.hud, W, H)
-    r.hud_tex.write(_tobytes(title, "RGBA", False))
-    ctx.clear(0, 0, 0, 1)
-    r.level.composite_hud(r.hud_tex, 0.0, (float(W), float(H)), 0.0)
-    pygame.display.flip()
-    waiting = True
-    while waiting:
-        for ev in pygame.event.get():
-            if ev.type == pygame.QUIT or (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE):
-                pygame.quit()
-                return
-            if ev.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
-                waiting = False
-        pygame.time.wait(30)
+    if run_menu(r, ctx, W, H) is None:
+        pygame.quit()
+        return
     show_ai = paused = show_fps = False
     pygame.event.set_grab(True)
     pygame.mouse.set_visible(False)

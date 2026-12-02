@@ -86,7 +86,7 @@ class Game:
         self.memory = memory if memory is not None else HidingMemory()
         self.round = round_no
 
-        self.angle = 0.0
+        self.angle = math.pi
         self.stamina, self.exhausted = 1.0, False
         self.flashlight = True
         self.mode, self.moving = "idle", False
