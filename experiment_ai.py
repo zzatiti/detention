@@ -14,6 +14,8 @@ Experiment A  - ghost comparison / ablation (one fresh round each, same seeds fo
     hmm_nomem       full HMM tracker, no hiding memory
     hmm             full ghost (HMM + hiding memory)
     hmm_goal        full ghost + goal-aware movement model (knows the player walks to keys / the exit)
+    hmm_cost        hmm_goal + hiding places checked in order of probability / travel time
+    hmm_plan        hmm_cost + interception: walks to where you will be when it arrives
     omniscient      cheater, always knows where you are (upper bound)
 Experiment B  - learning curve: the same player over many rounds, hmm vs hmm_nomem.
 
@@ -39,7 +41,7 @@ OUT = "results_ai"
 DT = 0.05
 MAX_T = 200.0                      # a round that lasts this long counts as survived (timeout)
 FLEE_M = 16.0                      # the bot starts looking for a hiding place when the ghost is this close (metres)
-BRAINS = ["patrol", "hmm_noneg", "hmm_nonoise", "hmm_nomem", "hmm", "hmm_goal", "omniscient"]
+BRAINS = ["patrol", "hmm_noneg", "hmm_nonoise", "hmm_nomem", "hmm", "hmm_goal", "hmm_cost", "hmm_plan", "omniscient"]
 
 
 # ------------------------------------------------------------------ ablations
@@ -325,7 +327,7 @@ def make_report(rowsA, rowsB, args):
     # figure A
     fig, ax = plt.subplots(1, 3, figsize=(13, 3.8))
     cols = {"patrol": "#8a8f98", "hmm_noneg": "#c9a227", "hmm_nonoise": "#d98b3a", "hmm_nomem": "#4c78a8",
-            "hmm": "#1f4e9c", "hmm_goal": "#2a9d8f", "omniscient": "#b3261e"}
+            "hmm": "#1f4e9c", "hmm_goal": "#2a9d8f", "hmm_cost": "#6bb36b", "hmm_plan": "#8e5ea2", "omniscient": "#b3261e"}
     xs = np.arange(len(BRAINS))
     p = [wilson(stats[b][0], stats[b][1]) for b in BRAINS]
     ax[0].bar(xs, [v[0] for v in p], color=[cols[b] for b in BRAINS],

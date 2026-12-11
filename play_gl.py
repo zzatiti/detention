@@ -1,7 +1,7 @@
 """DETENTION - 3D edition.  Plays inside your own horror_school.glb with real doors and hiding places.
 
     py -3.13 -m pip install moderngl pygame numpy
-    py -3.13 play_gl.py            (add --window 1600x900, --brain hmm|patrol|omniscient|hmm_nomem)
+    py -3.13 play_gl.py            (add --window 1600x900, --brain hmm|hmm_goal|hmm_cost|hmm_plan|patrol|omniscient|hmm_nomem)
 
 Keys: WASD move | mouse look | F flashlight | E open/close doors, hide, search | Q search | Shift sprint |
       Ctrl/C sneak | B AI view | P pause | [ ] brightness | F3 fps | R next round | N new game | Esc quit
@@ -558,7 +558,7 @@ def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, full
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--brain", choices=["hmm", "patrol", "omniscient", "hmm_nomem"], default="hmm")
+    ap.add_argument("--brain", choices=["hmm", "hmm_goal", "hmm_cost", "hmm_plan", "patrol", "omniscient", "hmm_nomem"], default="hmm")
     ap.add_argument("--window", default="1280x720")
     ap.add_argument("--brightness", type=float, default=1.0)
     ap.add_argument("--fullscreen", action="store_true")

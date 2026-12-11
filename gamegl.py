@@ -20,7 +20,7 @@ import numpy as np
 
 import school_gl as school
 import story
-from belief import BeliefTracker
+from belief import BeliefTracker, GoalBeliefTracker
 from ghostmemory import HidingMemory
 from school_gl import FLOOR
 from world import astar, visible_mask
@@ -53,6 +53,8 @@ NOTHING = ["Just old books.", "Dust and a dead moth.", "Nothing but dried glue a
            "Empty. Something skittered inside.", "Only mouldy paper."]
 
 _SCHOOL = None
+GOAL_BRAINS = ("hmm_goal", "hmm_cost", "hmm_plan")   # goal-aware tracker; _cost adds cost-ranked spot checks; _plan adds interception
+FORECAST_TICKS = (0, 30, 70, 120)                    # 0, 3, 7, 12 s ahead
 _CACHE = {"vis": {}, "dist": {}, "smooth": None}
 
 
@@ -99,11 +101,12 @@ class Game:
         self.keys_total, self.keys_got = KEYS_TOTAL, 0
         self._place_keys()
 
-        self.tracker = BeliefTracker(self.solid) if brain.startswith("hmm") else None
+        self.tracker = self._make_tracker(brain)
         self.path, self.target = [], None
         self.plan, self.inspect, self.checked = [], None, {}
         self.last_seen, self.patrol_goal = None, None
         self.last_seen_cell, self._planned_for = None, None
+        self._fc, self._fc_t = None, None
         self.ghost_sees, self.ghost_state, self.ghost_lit = False, "SEARCHING", False
         self.ghost_moving = False
         self.last_seen_t = -999.0
@@ -118,6 +121,31 @@ class Game:
         self.message, self.message_until = "", 0.0
         self.say("Round %d. Find %d keys: look under desks, on tables and in a few cupboards. Then reach the exit." %
                  (self.round, self.keys_total), 8)
+
+    def _make_tracker(self, brain):
+        if not brain.startswith("hmm"):
+            return None
+        if brain not in GOAL_BRAINS:
+            return BeliefTracker(self.solid)
+        # goal-aware ghost: it knows where keys CAN be (the school's fixed pool) and where the exit is,
+        # but not which places really hold keys. Each is a possible goal of the player.
+        objs = {o["id"]: o for o in self.objects}
+        cells, seen = [], set()
+        for sp in self.key_spots:
+            fr = objs[sp["obj"]]["fronts"]
+            c = min(fr, key=lambda rc: math.hypot(rc[1] + .5 - sp["cell"][0], rc[0] + .5 - sp["cell"][1])) if fr \
+                else (int(sp["cell"][1]), int(sp["cell"][0]))
+            if c not in seen and not self.solid[c]:
+                seen.add(c)
+                cells.append(c)
+        ex = (int(self.door[1]), int(self.door[0]))
+        if self.solid[ex]:                      # nearest free cell to the exit door
+            ex = min(((r, c) for r in range(self.H) for c in range(self.W) if not self.solid[r, c]),
+                     key=lambda rc: abs(rc[0] - ex[0]) + abs(rc[1] - ex[1]))
+        cells.append(ex)
+        dists = [self._dist_map(c) for c in cells]
+        prior = [1.0] * (len(cells) - 1) + [0.0]
+        return GoalBeliefTracker(self.solid, dists, prior, exit_index=len(cells) - 1)
 
     # ------------------------------------------------------------- helpers
     @property
@@ -633,6 +661,8 @@ class Game:
 
         tr = self.tracker
         if tr is not None:
+            if hasattr(tr, "set_progress"):
+                tr.set_progress(self.keys_got / max(self.keys_total, 1))
             tr.predict()
             for cell, sigma in self.pending_noises:
                 tr.observe_noise(cell, sigma)
@@ -684,6 +714,10 @@ class Game:
             if self.patrol_goal is None or gcell == self.patrol_goal:
                 self.patrol_goal = self.rng.choice(self.free_cells)
             return self.patrol_goal
+        if self.brain == "hmm_plan":
+            tgt = self._intercept_target(gcell, vis)
+            if tgt is not None:
+                return tgt
         # HMM: head for the unseen area holding the most smoothed probability mass
         mass = (self._smooth() @ self.tracker.belief).reshape(self.H, self.W)
         score = mass * np.exp(-self._dist_map(gcell) / DIST_SCALE)
@@ -693,6 +727,33 @@ class Game:
             return self.tracker.most_likely_cell(near=gcell)
         r, c = np.unravel_index(int(score.argmax()), score.shape)
         return int(r), int(c)
+
+    def _intercept_target(self, gcell, vis):
+        """Do not walk to where you probably are NOW, walk to where you will probably be when the ghost gets there:
+        each cell is scored with the forecast belief for the time the ghost needs to reach it."""
+        if self._fc_t is None or self.t - self._fc_t > 1.0:
+            self._fc = [self._box3(b) for b in self.tracker.forecast(FORECAST_TICKS)]
+            self._fc_t = self.t
+        dist = self._dist_map(gcell)
+        secs = dist / GHOST_HUNT
+        horizon = np.array([n * TICK for n in FORECAST_TICKS])
+        idx = np.abs(secs[..., None] - horizon).argmin(-1)
+        val = np.zeros((self.H, self.W))
+        for k, fc in enumerate(self._fc):
+            val = np.where(idx == k, fc, val)
+        val = val * np.exp(-secs / 40.0)
+        val[vis.reshape(self.H, self.W)] = 0.0
+        val[self.solid] = 0.0
+        val[dist >= 1e5] = 0.0
+        if val.max() <= 0:
+            return None
+        r, c = np.unravel_index(int(val.argmax()), val.shape)
+        return int(r), int(c)
+
+    @staticmethod
+    def _box3(b):
+        p = np.pad(b, 1)
+        return sum(p[1 + dr:p.shape[0] - 1 + dr, 1 + dc:p.shape[1] - 1 + dc] for dr in (-1, 0, 1) for dc in (-1, 0, 1))
 
     def _beam_on_ghost(self):
         """True while your flashlight beam is pointing at the ghost (it notices you, from far)."""
@@ -714,7 +775,7 @@ class Game:
         return min(o["fronts"], key=lambda rc: dist[rc])
 
     def _use_memory(self):
-        return self.brain == "hmm"
+        return self.brain == "hmm" or self.brain in GOAL_BRAINS
 
     def _prior(self):
         return self.memory.type_prior() if self._use_memory() else {"cupboard": 0.5, "desk": 0.5}
@@ -760,6 +821,9 @@ class Game:
             local[o["id"]] = (m + 1e-3) * bonus * math.exp(-gd / (30.0 * K))
             totals[o["hide_type"]] = totals.get(o["hide_type"], 0.0) + local[o["id"]]
         weight = {o["id"]: prior[o["hide_type"]] * local[o["id"]] / totals[o["hide_type"]] for o in spots}
+        if self.brain in ("hmm_cost", "hmm_plan"):
+            self.plan = self._cost_plan(spots, prior, totals)
+            return
         plan, pool = [], list(spots)
         for _ in range(PLAN_LEN):
             if not pool:
@@ -772,6 +836,39 @@ class Game:
                     pool.remove(o)
                     break
         self.plan = plan
+
+    def _cost_plan(self, spots, prior, totals_unused):
+        """Check hiding places in the order that pays off fastest: the chance you are inside divided by the time it
+        takes (walking there from the previous place + inspecting). Search theory: sort by probability / cost."""
+        mass = self._smooth() @ self.tracker.belief
+        speed = GHOST_HUNT / (1.0 - LAND_FRAC)
+        raw = {}
+        for o in spots:
+            m = sum(mass[r * self.W + c] for r, c in o["fronts"]) + 1e-4
+            raw[o["id"]] = m * self.memory.spot_bonus(o["id"])
+        tot = {}
+        for o in spots:
+            tot[o["hide_type"]] = tot.get(o["hide_type"], 0.0) + raw[o["id"]]
+        prob = {o["id"]: prior[o["hide_type"]] * raw[o["id"]] / tot[o["hide_type"]] for o in spots}
+        pos, plan, pool = self.gcell, [], list(spots)
+        for _ in range(PLAN_LEN):
+            if not pool:
+                break
+            dmap = self._dist_map(pos)
+            best, best_v = None, -1.0
+            for o in pool:
+                d = min(dmap[r, c] for r, c in o["fronts"])
+                if d >= 1e5:
+                    continue
+                v = prob[o["id"]] / (d / speed + INSPECT_TIME + 0.4)
+                if v > best_v:
+                    best, best_v = o, v
+            if best is None:
+                break
+            plan.append(best)
+            pool.remove(best)
+            pos = min(best["fronts"], key=lambda rc: dmap[rc])
+        return plan
 
     def _begin_inspect(self, o):
         self.inspect = {"obj": o, "start": self.t, "until": self.t + INSPECT_TIME + self.rng.uniform(0, 0.8)}
