@@ -1,4 +1,4 @@
-# THE SCHOOL - 3D edition (plays inside your own `horror_school.glb`)
+# DETENTION - 3D edition (plays inside your own `horror_school.glb`)
 
 ## Run
 1. Put your `horror_school.glb` in this folder (next to `play_gl.py`).
@@ -15,9 +15,20 @@ F flashlight | Shift sprint | Ctrl or C sneak | B AI view | P pause | [ ] bright
 ## What is new
 * The level is your model: real walls, rooms, corridor, classrooms (about 380k triangles).
 * 9 doors swing open and shut with a hinge animation (double doors move together). A closed door blocks the player AND the ghost's line of sight; the pocong shoves doors open when it hunts you, and doors creak loudly enough for it to hear.
-* Cupboards (18) and desks (67) can be searched (keys are hidden in them) or hidden in/under; the ghost checks them, and its memory learns which kind you prefer.
+* Keys: there is a fixed pool of 9 key places. Each round 3 of them (in different rooms) get a key.
+  - Keys under school desks and on desk tops are simply lying there with a faint warm glint that grows as you get close. Walk up, look at it and press **E**.
+  - At most one key is inside a cupboard (a faint warm light flickers at its door seam). Press **Q** next to it; searching takes under a second.
+  - Other desks and cupboards are only hiding places - nothing to search.
+* You can still hide in cupboards (18) and under desks (67); the ghost checks them, and its memory learns which kind you prefer.
 * The pocong is the real 3D mesh (`pocong.glb`), hopping through the school.
 
 ## Files
 play_gl.py (game), level_gl.py (renderer), school_gl.py (model -> map), gamegl.py (game rules + ghost AI),
 glbscene.py (GLB loader), belief.py / world.py / ghostmemory.py (HMM, A*, memory), audio.py, bake_pocong.py, pocong.glb, pocong_*.png.
+
+
+## DETENTION - story and opening
+* `story.py` holds the tagline, story text, the opening-sequence timeline and the clue notes. Edit the text there.
+* Menu keys: ENTER start (with the opening) | I start, skipping the opening | S story | Esc quit.
+  Or run `py -3.13 play_gl.py --skip-intro`. SPACE skips the opening while it plays.
+* Each key you find shows a short note (a detention slip, a class photograph, a diary page) - the notes are in `story.NOTES`.

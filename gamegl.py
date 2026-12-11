@@ -19,6 +19,7 @@ from collections import deque
 import numpy as np
 
 import school_gl as school
+import story
 from belief import BeliefTracker
 from ghostmemory import HidingMemory
 from school_gl import FLOOR
@@ -86,7 +87,8 @@ class Game:
         self.memory = memory if memory is not None else HidingMemory()
         self.round = round_no
 
-        self.angle = math.pi
+        self.note, self.note_t = None, 0.0
+        self.angle = math.pi            # start facing the opposite way (180 degrees from before)
         self.stamina, self.exhausted = 1.0, False
         self.flashlight = True
         self.mode, self.moving = "idle", False
@@ -195,9 +197,16 @@ class Game:
                     best = (dist, sp)
         return best[1] if best else None
 
+    def _note(self):
+        """Each key comes with a scrap of the school's story."""
+        self.note = story.NOTES[(self.keys_got - 1) % len(story.NOTES)]
+        self.note_t = self.t
+        self.events.append("note")
+
     def _take_key(self, sp):
         sp["taken"] = True
         self.keys_got += 1
+        self._note()
         self.events.append("key")
         self._emit_noise(self._noisy(self.pcell, 0.8 * K))          # a faint clink
         left = self.keys_total - self.keys_got
@@ -457,6 +466,7 @@ class Game:
         if o["has_key"]:
             o["has_key"] = False
             self.keys_got += 1
+            self._note()
             self.events.append("key")
             self._emit_noise(self._noisy(self.pcell, 1.2 * K))     # the key clinks loudly
             left = self.keys_total - self.keys_got

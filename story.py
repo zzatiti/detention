@@ -93,7 +93,7 @@ def _glitch(t):
     return 0.88 + 0.12 * math.sin(t * 2.2)
 
 
-def draw_menu(surf, F, t, W, H, page="menu", skip_item=True):
+def draw_menu(surf, F, t, W, H, page="menu"):
     surf.fill((3, 3, 5, 255))
     # a dim, slowly breathing glow behind the title, so the black is not flat
     glow = pygame.Surface((W, H), pygame.SRCALPHA)
@@ -118,7 +118,7 @@ def draw_menu(surf, F, t, W, H, page="menu", skip_item=True):
 
     if page == "menu":
         a = max(0.0, min(1.0, (t - 3.5) / 1.5))
-        items = ["ENTER   -   START", "S   -   STORY"] + (["I   -   START, SKIP THE INTRO"] if skip_item else []) + ["ESC   -   QUIT"]
+        items = ["ENTER   -   START", "S   -   STORY", "I   -   START, SKIP THE INTRO", "ESC   -   QUIT"]
         for i, it in enumerate(items):
             img = F.menu.render(it, True, (185, 175, 160))
             img.set_alpha(int(255 * a * (0.8 + 0.2 * math.sin(t * 1.3 + i))))

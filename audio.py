@@ -484,6 +484,8 @@ class Audio:
                     self.caught_ch.set_volume(1.0, 1.0)
             else:
                 self.play("scare", 1.0)
+        elif ev == "note":
+            self.fplay(["rummage_paper_a", "rummage_paper_b"], 0.7, 0.0, "rustle")
         elif ev == "win":
             self.play("win", 0.8)
 
@@ -521,7 +523,7 @@ class Audio:
         self._fade("room", 0.06 * (0.6 if hid else 1.0), dt, 1.0)
         self._fade("gdrone", min(1.0, th ** 1.1) * 0.5, dt, 1.0)
         self._fade("hfast", (0.85 if chase else 0.0), dt, 2.5)
-        if playing:
+        if playing and not getattr(self, "cine", False):           # no ghost sounds during the opening sequence
             self._schedule_ghost(game, dt)
             self._schedule_whispers(game, dt)
             self._schedule_ambient(game, dt)

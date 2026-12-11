@@ -99,6 +99,7 @@ class Renderer:
         self.gface = 0.0
         self.bob = 0.0
         self.crouch = 0.0
+        self.cine = None                       # opening-sequence camera (None while playing)
         self.sfonts = story.Fonts(self.W, self.H)
         self.print_t = time.time() - t0
 
@@ -226,6 +227,9 @@ class Renderer:
                 n = math.hypot(dx, dz) or 1.0
                 px, pz = ex + dx / n * 28 * hb, ez + dz / n * 28 * hb
                 eye_y = 150.0
+        if self.cine:                                       # the opening sequence takes over the camera
+            c = self.cine
+            px, pz, eye_y, yaw, pitch, bob = c["x"], c["z"], c["y"], c["yaw"], c["pitch"], 0.0
         eye = np.array([px, eye_y + bob, pz])
         V, f = LG.look(eye, yaw, pitch)
         P = LG.persp(72, W / H, 4.0, 4500.0)
@@ -260,6 +264,8 @@ class Renderer:
         self.exit_sign["emis"] = (0.0, 0.8, 0.2) if unlocked else (0.5 + 0.2 * math.sin(t * 3), 0.0, 0.0)
         amb = 0.085
         gain = self.gain * (1.0 + 1.3 * hb)                # eyes adjust to the dark while you hide
+        if self.cine:
+            gain *= 2.3                                    # the opening is lit well enough to read the scene
         # --- draw
         ctx.enable(moderngl.DEPTH_TEST)
         ctx.clear(0.003, 0.004, 0.007, 1.0)
@@ -300,6 +306,10 @@ class Renderer:
         surf.fill((0, 0, 0, 0))
         W, H = self.W, self.H
         hud = self.hud
+        if self.cine:
+            story.draw_cine(surf, self.sfonts, self.cine, self.cine.get("t", 0.0), W, H)
+            self.hud_tex.write(_tobytes(surf, "RGBA", False))
+            return
         if game.hidden:
             self._hide_overlay(surf, game)
         if game.status == "playing":
@@ -315,7 +325,11 @@ class Renderer:
             shade = pygame.Surface((W, H), pygame.SRCALPHA)
             shade.fill((0, 0, 0, 150))
             surf.blit(shade, (0, 0))
-            hud.text(surf, "PAUSED", (W // 2, H // 2 - 30), (230, 230, 230), hud.mid, True)
+            hud.text(surf, "DETENTION", (W // 2, H // 2 - 120), (170, 155, 135), hud.mid, True)
+            hud.text(surf, "PAUSED", (W // 2, H // 2 - 50), (230, 230, 230), hud.big, True)
+            hud.text(surf, "P  resume     R  restart the round     N  new game     Esc  quit", (W // 2, H // 2 + 70), (190, 185, 175), hud.small, True)
+        if game.note is not None and game.status == "playing" and game.t - game.note_t < 11.0:
+            story.draw_note(surf, self.sfonts, game.note, game.t - game.note_t, W, H)
         if show_fps:
             hud.text(surf, "%d fps  %dx%d  %dk tris" % (fps, W, H, self.level.tris // 1000), (W - 260, H - 26), (170, 170, 170), hud.tiny)
         if hud.toast[1] > time.time():
@@ -337,6 +351,11 @@ class Renderer:
             pygame.draw.rect(surf, (6, 4, 3, int(150 * b)), (0, int(H * 0.30), W, int(H * 0.06)))
 
 
+# Where the opening sequence is shot (world centimetres): a desk seat in a classroom, and the corridor start
+DESK_CAM = (-1573.0, 394.0, -1.57)         # x, z, yaw  - tuned by eye, see story.py for the timeline
+START_CAM = (-2245.0, 1245.0, 0.0)
+
+
 def show_frame(r, surf, ctx, W, H, t):
     r.hud_tex.write(_tobytes(surf, "RGBA", False))
     ctx.clear(0, 0, 0, 1)
@@ -345,7 +364,7 @@ def show_frame(r, surf, ctx, W, H, t):
 
 
 def run_menu(r, ctx, W, H):
-    """DETENTION title screen. Returns 'start' or None (quit)."""
+    """DETENTION title screen. Returns 'start', 'skip' or None (quit)."""
     surf = pygame.Surface((W, H), pygame.SRCALPHA)
     clock = pygame.time.Clock()
     t, page = 0.0, "menu"
@@ -362,13 +381,55 @@ def run_menu(r, ctx, W, H):
                     return None
                 elif ev.key == pygame.K_s:
                     page, t = "story", 0.0
+                elif ev.key == pygame.K_i:
+                    return "skip"
                 elif ev.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
                     return "start"
-        story.draw_menu(surf, r.sfonts, t, W, H, page, skip_item=False)
+        story.draw_menu(surf, r.sfonts, t, W, H, page)
         show_frame(r, surf, ctx, W, H, t)
 
 
-def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, fullscreen=False):
+def run_intro(r, game, audio, ctx, W, H):
+    """The opening: the empty school, falling asleep at a desk, a bell, waking up alone. Returns False if the window was closed."""
+    audio.cine, game.flashlight = True, False
+    clock = pygame.time.Clock()
+    t, bell, tick_at = 0.0, False, story.T_TICK_START
+    pygame.mouse.set_visible(False)
+    ok = True
+    while t < story.END:
+        dt = clock.tick(60) / 1000.0
+        t += dt
+        skip = False
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT or (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE):
+                ok = False
+                skip = True
+            elif ev.type == pygame.KEYDOWN and ev.key in (pygame.K_SPACE, pygame.K_RETURN):
+                skip = True
+        if skip:
+            break
+        if not bell and t >= story.T_BELL:
+            bell = True
+            audio.fplay(["intro_bell"], 0.75, 0.0)
+        if story.T_TICK_START <= t < story.T_TICK_STOP and t >= tick_at:
+            tick_at += 1.0                               # a clock ticking in the dark... that then stops dead
+            audio.fplay(["intro_tick"], 0.55, -0.3)
+        st = story.cine_state(t, DESK_CAM, START_CAM)
+        st["t"] = t
+        r.cine = st
+        audio.update(game, dt)
+        r.frame(game, dt, 0.0, 0.0, False, False, False, 0.0)
+        pygame.display.flip()
+    r.cine = None
+    game.flashlight = True
+    audio.cine = False
+    audio.t = 0.0
+    for ch in range(pygame.mixer.get_num_channels()):
+        pass
+    return ok
+
+
+def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, fullscreen=False, skip_intro=False):
     if not os.path.exists(GLB):
         raise SystemExit("Put your horror_school.glb in the same folder as play_gl.py (%s) and run again." % HERE)
     pygame.init()
@@ -393,9 +454,14 @@ def main(brain="hmm", windowed_size=(1280, 720), gain=1.0, max_frames=None, full
     warmup()
     audio = Audio()
     game = Game(brain)
-    if run_menu(r, ctx, W, H) is None:
+    choice = "skip" if skip_intro else run_menu(r, ctx, W, H)
+    if choice is None:
         pygame.quit()
         return
+    if choice == "start":
+        if not run_intro(r, game, audio, ctx, W, H):
+            pygame.quit()
+            return
     show_ai = paused = show_fps = False
     pygame.event.set_grab(True)
     pygame.mouse.set_visible(False)
@@ -468,6 +534,7 @@ if __name__ == "__main__":
     ap.add_argument("--window", default="1280x720")
     ap.add_argument("--brightness", type=float, default=1.0)
     ap.add_argument("--fullscreen", action="store_true")
+    ap.add_argument("--skip-intro", action="store_true", help="go straight into the game")
     a = ap.parse_args()
     ws = tuple(int(v) for v in a.window.lower().split("x"))
-    main(a.brain, ws, a.brightness, fullscreen=a.fullscreen)
+    main(a.brain, ws, a.brightness, fullscreen=a.fullscreen, skip_intro=a.skip_intro)

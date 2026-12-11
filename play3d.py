@@ -1,4 +1,4 @@
-"""THE SCHOOL - first-person horror with an AI ghost that learns how you hide.
+"""DETENTION - first-person horror with an AI ghost that learns how you hide.
 
 Run:   py -3.13 play3d.py                (Windows)      python3 play3d.py   (Mac / Linux)
        py -3.13 play3d.py --quality high      (low | med | high - the game also lowers it by itself if it lags)
@@ -821,6 +821,7 @@ class View:
         shade = pygame.Surface((W, H), pygame.SRCALPHA)
         shade.fill((0, 0, 0, 165))
         screen.blit(shade, (0, 0))
+        self.text(screen, "DETENTION", (W // 2, H // 2 - 190), (120, 110, 100), self.small, True)
         self.text(screen, title, (W // 2, H // 2 - 130), color, self.big, True)
         for i, ln in enumerate(lines):
             self.text(screen, ln, (W // 2, H // 2 - 10 + 30 * i), (215, 215, 205), self.small, True)
@@ -906,7 +907,7 @@ class View:
 # --------------------------------------------------------------------- main
 def title_screen(screen, view, W, H):
     screen.fill((4, 4, 6))
-    view.text(screen, "THE SCHOOL", (W // 2, H // 2 - 170), (190, 175, 150), view.big, True)
+    view.text(screen, "DETENTION", (W // 2, H // 2 - 170), (190, 175, 150), view.big, True)
     view.text(screen, "Something is still teaching here.", (W // 2, H // 2 - 70), (130, 120, 110), view.mid, True)
     for i, ln in enumerate(["Find the 3 keys hidden in the school, then reach the exit door at the east end of the main hall.",
                             "The ghost hunts by sound and by what it remembers of you. Hide in cupboards or under desks.",
@@ -920,11 +921,11 @@ def title_screen(screen, view, W, H):
 def main(brain="hmm", quality="med", gain=0.62, model=True, windowed_size=(WIN_W, WIN_H), max_frames=None):
     pygame.init()
     screen = pygame.display.set_mode(windowed_size)
-    pygame.display.set_caption("THE SCHOOL")
+    pygame.display.set_caption("DETENTION")
     W, H = screen.get_size()
     screen.fill((0, 0, 0))
     font = pygame.font.SysFont("georgia,serif", 30)
-    screen.blit(font.render("Loading the school...", True, (170, 160, 150)), (W // 2 - 120, H // 2))
+    screen.blit(font.render("Loading DETENTION...", True, (170, 160, 150)), (W // 2 - 120, H // 2))
     pygame.display.flip()
     view = View(quality, gain, model)
     game = warmup()
