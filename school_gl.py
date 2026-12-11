@@ -31,6 +31,62 @@ def _is_door(s, a):
     return 195 <= s[1] <= 270 and 85 <= sm[1] <= 200 and sm[0] <= 16 and a[1] < 30
 
 
+def _door_label(cx, cz, along_z):
+    """Which sign hangs on a door (the sign file is signs/sign_<name>.png).  Classrooms are numbered from the start end."""
+    if not along_z:
+        return None
+    if cx > -2100:                                   # east side of the main corridor: the three classrooms
+        return "103" if cz < -1000 else "102" if cz < -200 else "101"
+    if -2650 < cx < -2400:                           # west side of the corridor
+        if -600 < cz < 500:
+            return "office"                          # teachers' office (two doors)
+        if 1000 < cz < 1400:
+            return "store"                           # the first room by the start
+    if cx < -2800 and -1500 < cz < -1250:
+        return "toilet"                              # the bathroom (two doors)
+    return None
+
+
+def _label_doors(doors, solid):
+    """Give each labelled door the side its sign faces: towards the bigger open area (the corridor / hall)."""
+    Hh, Ww = solid.shape
+    blocked = solid.copy()
+    for dd in doors:
+        for rc in dd["band"]:
+            blocked[rc] = True
+    comp = -np.ones(solid.shape, np.int32)
+    sizes = []
+    for r in range(Hh):
+        for c in range(Ww):
+            if blocked[r, c] or comp[r, c] >= 0:
+                continue
+            q, n = deque([(r, c)]), 0
+            comp[r, c] = len(sizes)
+            while q:
+                a, b = q.popleft()
+                n += 1
+                for da, db in DIRS:
+                    x, y = a + da, b + db
+                    if 0 <= x < Hh and 0 <= y < Ww and not blocked[x, y] and comp[x, y] < 0:
+                        comp[x, y] = len(sizes)
+                        q.append((x, y))
+            sizes.append(n)
+
+    def size_at(x, z):
+        r, c = int((z - Z0) // CELL), int((x - X0) // CELL)
+        if 0 <= r < Hh and 0 <= c < Ww and comp[r, c] >= 0:
+            return sizes[comp[r, c]]
+        return 0
+    for dd in doors:
+        cx, cz = (dd["lo"][0] + dd["hi"][0]) / 2, (dd["lo"][2] + dd["hi"][2]) / 2
+        dd["label"] = _door_label(cx, cz, dd["along_z"])
+        if dd["label"]:
+            a = size_at(cx - 90, cz) if dd["along_z"] else size_at(cx, cz - 90)
+            b = size_at(cx + 90, cz) if dd["along_z"] else size_at(cx, cz + 90)
+            sgn = 1.0 if b >= a else -1.0
+            dd["sign_n"] = (sgn, 0.0) if dd["along_z"] else (0.0, sgn)
+
+
 def convert(glb=GLB, res=10.0, log=print):
     from glbscene import Scene
     sc = Scene(glb)
@@ -341,6 +397,7 @@ def build():
         if dd["hinge_hi"]:
             h = dd["hi"]
             dd["hinge"] = (dd["hinge"][0], h[2]) if dd["along_z"] else (h[0], dd["hinge"][1])
+    _label_doors(doors, solid)
     tall = wall.copy()
     # ---- furniture
     objects = []

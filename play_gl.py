@@ -87,6 +87,7 @@ class Renderer:
                 self.keymodels[sp["id"]] = self._build_key(sp)
         self.key_lights = []
         self._build_cupboard_doors(d["objects"])
+        self._build_door_signs(d["doors"])
         self.exit_sign = self.level.add_box((-2290, 245, -2262), (-2210, 275, -2256), (0.8, 0.1, 0.1, 1), (0.6, 0.0, 0.0))
         self.hud_tex = ctx.texture((self.W, self.H), 4)
         self.hud_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
@@ -102,6 +103,33 @@ class Renderer:
         self.cine = None                       # opening-sequence camera (None while playing)
         self.sfonts = story.Fonts(self.W, self.H)
         self.print_t = time.time() - t0
+
+    def _build_door_signs(self, doors):
+        """Room signs (signs/sign_<name>.png) on the corridor face of each labelled door."""
+        cache = {}
+        for dd in doors:
+            name = dd.get("label")
+            if not name or dd["node"] not in self.level.doors:
+                continue
+            if name not in cache:
+                path = os.path.join(HERE, "signs", "sign_%s.png" % name)
+                try:
+                    img = pygame.image.load(path).convert_alpha()
+                    cache[name] = (pygame.image.tostring(img, "RGBA", False), img.get_size())
+                except Exception as exc:
+                    print("(no sign for %s: %s)" % (name, exc))
+                    cache[name] = None
+            if cache[name] is None:
+                continue
+            data, size = cache[name]
+            lo = np.min([b["lo"] for b in self.level.doors[dd["node"]]], axis=0)
+            hi = np.max([b["hi"] for b in self.level.doors[dd["node"]]], axis=0)
+            nx, nz = dd["sign_n"]
+            face = (hi[0] if nx > 0 else lo[0]) if nx else (hi[2] if nz > 0 else lo[2])
+            mid = ((lo + hi) / 2)
+            centre = (face if nx else mid[0], 172.0, face if nz else mid[2])
+            w = min(44.0, 0.62 * (hi[2] - lo[2] if dd["along_z"] else hi[0] - lo[0]) + 12.0)   # SIGN_WIDTH: cm on the door
+            self.level.add_door_sign(dd["node"], centre, (nx, nz), w, w * size[1] / size[0], data, size)
 
     def _build_cupboard_doors(self, objects):
         """Two sliding doors on every cupboard front, over a dark interior. They glide apart when you hide or search."""

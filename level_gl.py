@@ -153,6 +153,29 @@ class Level:
         self.extra.append(b)
         return b
 
+    def add_door_sign(self, ni, centre, n, w, h, rgba_bytes, size):
+        """A picture (room sign) fixed to a door face. centre = (x, y, z) cm on the face, n = (nx, nz) the way the face looks.
+        It is drawn with the door's own matrix, so it swings with the door."""
+        if ni not in self.doors:
+            return
+        nx, nz = n
+        right = np.array([nz, 0.0, -nx], np.float32)              # what the viewer sees as 'right' when looking at the face
+        up = np.array([0.0, 1.0, 0.0], np.float32)
+        c = np.array(centre, np.float32) + np.array([nx, 0.0, nz], np.float32) * 0.8
+        P = np.array([c - right * w / 2 - up * h / 2, c + right * w / 2 - up * h / 2,
+                      c + right * w / 2 + up * h / 2, c - right * w / 2 + up * h / 2], np.float32)
+        N = np.tile(np.array([nx, 0.0, nz], np.float32), (4, 1))
+        U = np.array([[0, 1], [1, 1], [1, 0], [0, 0]], np.float32)
+        vb = self.ctx.buffer(np.hstack([P, N, U]).astype(np.float32).tobytes())
+        ib = self.ctx.buffer(np.array([0, 1, 2, 0, 2, 3], np.uint32).tobytes())
+        vao = self.ctx.vertex_array(self.prog, [(vb, "3f 3f 2f", "in_pos", "in_nrm", "in_uv")], ib)
+        tex = self.ctx.texture(size, 4, rgba_bytes)
+        tex.build_mipmaps()
+        tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        tex.anisotropy = 4.0
+        self.doors[ni].append(dict(vao=vao, tex=tex, color=(0.42, 0.42, 0.42, 1.0), emis=(0.0, 0.0, 0.0),   # darker: dim tint, no glow
+                                   lo=P.min(0), hi=P.max(0), tris=2))
+
     def add_slide(self, lo, hi, color, emis):
         b = self.add_box(lo, hi, color, emis)
         self.extra.remove(b)

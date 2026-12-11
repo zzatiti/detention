@@ -243,16 +243,16 @@ class Game:
         fd = self.facing_door()
         return fd is not None and (o is None or self._door_score <= self._obj_score), fd
 
+    ROOM_NAMES = {"R0": "Classroom 103", "R1": "Classroom 102", "R2": "Classroom 101", "R3": "East hall",
+                  "L0": "North room", "L1": "Bathroom area", "L2": "Teachers' office", "L3": "Store", "C": "Corridor"}
+
     def key_hint(self):
-        """Where the keys still lying around are: a few short lines for the HUD."""
-        names = {"R": "Classroom", "L": "Left room", "C": "Corridor"}
+        """Where the keys still lying around are: a few short lines for the HUD (room names match the door signs)."""
         how = {"floor": "under a desk", "top": "on a desk", "cupboard": "in a cupboard"}
         out = []
         for sp in self.key_spots:
             if sp["active"] and not sp["taken"]:
-                z = sp["zone"]
-                n = (" %d" % (int(z[1]) + 1)) if len(z) > 1 else ""
-                out.append("key: %s%s, %s" % (names.get(z[0], "?"), n, how.get(sp["kind"], "")))
+                out.append("key: %s, %s" % (self.ROOM_NAMES.get(sp["zone"], "?"), how.get(sp["kind"], "")))
         return out
 
     def _toggle_door(self, dd, by_player=True):
